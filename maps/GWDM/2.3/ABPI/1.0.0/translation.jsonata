@@ -25,7 +25,7 @@ required.recordType "cohortBiobank". Its fields land in one of two places:
 
   summary.abstract is built from a fixed template, leaving out any part that
   is missing:
-    "{name} is a biobank led by {leadOrganisation} in {geographicLocation}
+    "{name} is a cohort or biobank led by {leadOrganisation} in {geographicLocation}
      ({size}). Therapeutic area: {therapeuticArea}. Focus:
      {therapeuticAreaFocus}. Samples: {sampleTypes}."
 
@@ -65,12 +65,15 @@ $sentence := function($label, $x) {
 $ident := input.identification;
 $area := input.diseaseAreaSamplesAndData;
 
+/* ABPI does not say whether an entry is a cohort or a biobank, so the opening
+   sentence names both. It needs the name, so a record without one (invalid
+   ABPI) starts at the next sentence. Array constructors drop undefined. */
 $abstract := $join([
-  $bare($ident.name) & " is a biobank"
+  $bare($ident.name) ? $bare($ident.name) & " is a cohort or biobank"
     & ($bare($ident.leadOrganisation) ? " led by " & $bare($ident.leadOrganisation) : "")
     & ($bare($ident.geographicLocation) ? " in " & $bare($ident.geographicLocation) : "")
     & ($bare($ident.size) ? " (" & $bare($ident.size) & ")" : "")
-    & ".",
+    & "." : undefined,
   $sentence("Therapeutic area", $area.therapeuticArea),
   $sentence("Focus", $area.therapeuticAreaFocus),
   $sentence("Samples", $area.sampleTypes)
