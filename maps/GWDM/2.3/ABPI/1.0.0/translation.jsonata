@@ -1,0 +1,141 @@
+(
+/*
+=============================================================================
+ABPI 1.0.0 → GWDM 2.3 Translation
+=============================================================================
+
+Direction: input ABPI 1.0.0 -> output GWDM 2.3 (the path is output-first).
+
+An ABPI cohort or biobank directory entry is stored as a GWDM record with
+required.recordType "cohortBiobank". Its fields land in one of two places:
+
+  Core GWDM fields, moved without loss and read back by GWDM 2.3 -> ABPI:
+    identification.name                    -> summary.title
+    identification.acronym                 -> summary.shortTitle
+
+  The abpi section, for everything else, kept in full. Some of these are also
+  copied into core fields so that search and listings work. Those copies are
+  never read back - GWDM 2.3 -> ABPI reads abpi:
+    identification.contactPoints[0]        -> summary.contactPoint
+    fundingAndGovernance.currentFunders    -> summary.funders, the full prose
+    diseaseAreaSamplesAndData.therapeuticArea -> summary.keywords, split on
+                                              ';' and ',' (brackets dropped),
+                                              joined by ','
+    a generated sentence (below)           -> summary.abstract, max 5000 chars
+
+  summary.abstract is built from a fixed template, leaving out any part that
+  is missing:
+    "{name} is a cohort or biobank led by {leadOrganisation} in {geographicLocation}
+     ({size}). Therapeutic area: {therapeuticArea}. Focus:
+     {therapeuticAreaFocus}. Samples: {sampleTypes}."
+
+  missingValues paths are relative to the ABPI record; in GWDM they start at
+  the record root. name and acronym move to summary.title / summary.shortTitle,
+  everything else gains an "abpi." prefix.
+
+  "[Inferred: ...]" tags inside free text are kept verbatim.
+
+extra
+    id, pid                   override required.gatewayId / gatewayPid
+    publisherName, publisherId  the Gateway team publishing the record
+    linkedDatasets            [{pid, title, url}] of the existing Gateway
+                              records this entry describes, stored in
+                              linkage.datasetLinkage.linkedDatasets. ABPI has
+                              no field for it, so it is never read back.
+*/
+
+$truncate := function($x, $length) {
+  $x ? $substring($x, 0, $length) : undefined
+};
+
+$nonEmpty := function($o) {
+  ($o and $count($keys($o)) > 0) ? $o : undefined
+};
+
+/* Trailing full stops, semicolons, commas and spaces, so each part can be
+   closed with exactly one full stop. */
+$bare := function($x) {
+  $x ? $replace($trim($x), /[\s.;,]+$/, "") : undefined
+};
+
+$sentence := function($label, $x) {
+  $bare($x) ? $label & ": " & $bare($x) & "." : undefined
+};
+
+$ident := input.identification;
+$area := input.diseaseAreaSamplesAndData;
+
+/* ABPI does not say whether an entry is a cohort or a biobank, so the opening
+   sentence names both. It needs the name, so a record without one (invalid
+   ABPI) starts at the next sentence. Array constructors drop undefined. */
+$abstract := $join([
+  $bare($ident.name) ? $bare($ident.name) & " is a cohort or biobank"
+    & ($bare($ident.leadOrganisation) ? " led by " & $bare($ident.leadOrganisation) : "")
+    & ($bare($ident.geographicLocation) ? " in " & $bare($ident.geographicLocation) : "")
+    & ($bare($ident.size) ? " (" & $bare($ident.size) & ")" : "")
+    & "." : undefined,
+  $sentence("Therapeutic area", $area.therapeuticArea),
+  $sentence("Focus", $area.therapeuticAreaFocus),
+  $sentence("Samples", $area.sampleTypes)
+], " ");
+
+/* The Gateway splits keywords on commas, so split on them too, and on
+   brackets so none are left hanging: "multi-specialty (cancer, bone)" ->
+   multi-specialty, cancer, bone. */
+$keywords := $join(
+  $distinct($filter(
+    $map($split($string($area.therapeuticArea), /[;,()\[\]]/), $trim),
+    function($k) { $k != "" }
+  )),
+  ","
+);
+
+$gwdmPath := function($field) {
+  $field = "identification.name" ? "summary.title" :
+  $field = "identification.acronym" ? "summary.shortTitle" :
+  "abpi." & $field
+};
+
+{
+  "required": {
+    "gatewayId": extra.id ? extra.id : (input.id ? $string(input.id) : $truncate(input.pid, 50)),
+    "gatewayPid": extra.pid ? extra.pid : $truncate(input.pid, 50),
+    "issued": input.issued,
+    "modified": input.modified,
+    "version": input.version,
+    "revisions": [],
+    "recordType": "cohortBiobank"
+  },
+  "summary": {
+    "title": $ident.name,
+    "shortTitle": $ident.acronym,
+    "abstract": $truncate($abstract, 5000),
+    "contactPoint": $ident.contactPoints[0],
+    "funders": input.fundingAndGovernance.currentFunders,
+    "keywords": $area.therapeuticArea and $keywords != "" ? $keywords : undefined,
+    "publisher": (extra.publisherName or extra.publisherId) ? {
+      "name": extra.publisherName,
+      "gatewayId": extra.publisherId
+    } : undefined
+  },
+  "accessibility": {
+    "access": {}
+  },
+  "linkage": extra.linkedDatasets ? {
+    "datasetLinkage": {
+      "linkedDatasets": [extra.linkedDatasets]
+    }
+  } : undefined,
+  "abpi": {
+    "identification": $nonEmpty($ident ~> |$|{}, ["name", "acronym"]|),
+    "fundingAndGovernance": input.fundingAndGovernance,
+    "diseaseAreaSamplesAndData": input.diseaseAreaSamplesAndData,
+    "consentAndAccess": input.consentAndAccess,
+    "notes": input.notes,
+    "links": input.links
+  },
+  "missingValues": input.missingValues ? [$map(input.missingValues, function($m) {
+    { "field": $gwdmPath($m.field), "reason": $m.reason }
+  })] : undefined
+}
+)
