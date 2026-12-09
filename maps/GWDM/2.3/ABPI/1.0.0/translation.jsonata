@@ -118,8 +118,11 @@ $gwdmPath := function($field) {
       "gatewayId": extra.publisherId
     } : undefined
   },
+  /* GWDM requires access but none of its fields, and ABPI has none to give.
+     Not left empty: the Gateway API stores records through PHP arrays,
+     which turn {} into [], and [] fails GWDM when the record is published. */
   "accessibility": {
-    "access": {}
+    "access": { "accessRights": null }
   },
   "linkage": extra.linkedDatasets ? {
     "datasetLinkage": {
